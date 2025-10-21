@@ -194,11 +194,11 @@ func (c *connectDialer) DialContext(ctx context.Context, network, address string
 				return nil, err
 			}
 		} else {
-			tlsConf := tls.Config{
-				NextProtos:         []string{"h2", "http/1.1"},
-				ServerName:         c.ProxyURL.Hostname(),
-				InsecureSkipVerify: true,
-			}
+            // Verify TLS certificates for HTTPS proxy connections
+            tlsConf := tls.Config{
+                NextProtos: []string{"h2", "http/1.1"},
+                ServerName: c.ProxyURL.Hostname(),
+            }
 			tlsConn, err := tls.Dial(network, c.ProxyURL.Host, &tlsConf)
 			if err != nil {
 				return nil, err

@@ -47,20 +47,38 @@ func (rt *roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 			Unparsed:   properties.Unparsed,
 		})
 	}
-	req.Header.Set("User-Agent", rt.UserAgent)
-	addr := rt.getDialTLSAddr(req)
-	if _, ok := rt.cachedTransports[addr]; !ok {
-		if err := rt.getTransport(req, addr); err != nil {
-			return nil, err
-		}
-	}
-	return rt.cachedTransports[addr].RoundTrip(req)
+    req.Header.Set("User-Agent", rt.UserAgent)
+    addr := rt.getDialTLSAddr(req)
+
+    // Read cached transport under lock to avoid data races
+    rt.Lock()
+    tr := rt.cachedTransports[addr]
+    rt.Unlock()
+
+    if tr == nil {
+        // Build transport if absent (dialTLS acquires lock internally)
+        if err := rt.getTransport(req, addr); err != nil {
+            return nil, err
+        }
+        // Re-read under lock after creation
+        rt.Lock()
+        tr = rt.cachedTransports[addr]
+        rt.Unlock()
+        if tr == nil {
+            return nil, fmt.Errorf("transport initialization failed for %s", addr)
+        }
+    }
+    return tr.RoundTrip(req)
 }
 
 func (rt *roundTripper) getTransport(req *http.Request, addr string) error {
 	switch strings.ToLower(req.URL.Scheme) {
 	case "http":
-		rt.cachedTransports[addr] = &http.Transport{DialContext: rt.dialer.DialContext, DisableKeepAlives: true}
+        // Protect map write with mutex to prevent concurrent map writes
+        t := &http.Transport{DialContext: rt.dialer.DialContext, DisableKeepAlives: true}
+        rt.Lock()
+        rt.cachedTransports[addr] = t
+        rt.Unlock()
 		return nil
 	case "https":
 	default:
@@ -106,7 +124,8 @@ func (rt *roundTripper) dialTLS(ctx context.Context, network, addr string) (net.
 		return nil, err
 	}
 
-	conn := utls.UClient(rawConn, &utls.Config{ServerName: host, InsecureSkipVerify: true}, // MinVersion:         tls.VersionTLS10,
+    // Enable TLS certificate verification for security
+    conn := utls.UClient(rawConn, &utls.Config{ServerName: host, InsecureSkipVerify: false}, // MinVersion:         tls.VersionTLS10,
 		// MaxVersion:         tls.VersionTLS13,
 
 		utls.HelloCustom)
@@ -132,23 +151,29 @@ func (rt *roundTripper) dialTLS(ctx context.Context, network, addr string) (net.
 
 	// No http.Transport constructed yet, create one based on the results
 	// of ALPN.
-	switch conn.ConnectionState().NegotiatedProtocol {
+    switch conn.ConnectionState().NegotiatedProtocol {
 	case http2.NextProtoTLS:
 		parsedUserAgent := parseUserAgent(rt.UserAgent)
 		t2 := http2.Transport{DialTLS: rt.dialTLSHTTP2,
 			PushHandler: &http2.DefaultPushHandler{},
 			Navigator:   parsedUserAgent,
 		}
-		rt.cachedTransports[addr] = &t2
+        rt.Lock()
+        rt.cachedTransports[addr] = &t2
+        rt.Unlock()
 	default:
 		// Assume the remote peer is speaking HTTP 1.x + TLS.
-		rt.cachedTransports[addr] = &http.Transport{DialTLSContext: rt.dialTLS}
+        rt.Lock()
+        rt.cachedTransports[addr] = &http.Transport{DialTLSContext: rt.dialTLS}
+        rt.Unlock()
 
 	}
 
 	// Stash the connection just established for use servicing the
 	// actual request (should be near-immediate).
-	rt.cachedConnections[addr] = conn
+    rt.Lock()
+    rt.cachedConnections[addr] = conn
+    rt.Unlock()
 
 	return nil, errProtocolNegotiated
 }

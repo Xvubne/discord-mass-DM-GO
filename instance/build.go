@@ -3,13 +3,11 @@
 package instance
 
 import (
-	"io"
-	"net/http"
-	"regexp"
-	"strings"
-	"time"
-
-	"github.com/V4NSH4J/discord-mass-dm-GO/utilities"
+    "io"
+    "net/http"
+    "regexp"
+    "strings"
+    "time"
 )
 
 var (

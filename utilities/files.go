@@ -16,6 +16,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+    "time"
 )
 
 func ReadLines(filename string) ([]string, error) {
@@ -140,13 +141,15 @@ func ProcessAvatar(av string, memberid string) error {
 }
 
 func processFiles(url string, nameFile string) error {
-	resp, err := http.Get(url)
+    // Use an HTTP client with a sane timeout to avoid hanging
+    httpClient := &http.Client{Timeout: 15 * time.Second}
+    resp, err := httpClient.Get(url)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return fmt.Errorf("unexpected http status code while downloading avatar%d", resp.StatusCode)
+        return fmt.Errorf("unexpected http status code while downloading avatar %d", resp.StatusCode)
 	}
 	file, err := os.Create(nameFile)
 	if err != nil {
